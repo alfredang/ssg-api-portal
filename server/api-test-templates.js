@@ -28,6 +28,13 @@ function validate(raw) {
   if (t.encrypt && ['form', 'multipart', 'none'].includes(t.encoding)) throw new Error('AES request encryption supports JSON or text payloads.');
   if (t.verification && !['created', 'updated', 'absent'].includes(t.verification)) throw new Error('Unknown trainer verification rule.');
   if (t.dependsOn && !store.valid(t.dependsOn)) throw new Error('Invalid dependency template ID.');
+  if (t.trainerTarget) {
+    const target = t.trainerTarget;
+    if (target.kind !== 'workbook-sample' || t.operation !== 'update' || t.method !== 'POST' || t.auth !== 'uat-mtls' || !t.encrypt || t.encoding !== 'json' || t.dependsOn || t.classification !== 'functional' || !t.source?.reference)
+      throw new Error('A workbook sample target requires a separate, encrypted functional Update template with its source reference and no workflow dependency.');
+    if (['uen', 'trainerId', 'idNumber'].some(key => typeof target[key] !== 'string' || !target[key].trim() || target[key].length > 100 || /[\/\\?#\r\n]/.test(target[key])))
+      throw new Error('Specify the exact workbook sample UEN, trainer ID and identity.');
+  }
   if (t.headers && Object.entries(t.headers).some(([k, v]) => !/^[\w-]+$/.test(k) || typeof v !== 'string' || /[\r\n]/.test(v) || /^(authorization|cookie|host|content-length|content-type|connection|proxy-authorization)$/i.test(k))) throw new Error('Request headers must not contain credentials or transport overrides.');
   t.reviewed = t.reviewed !== false;
   return t;

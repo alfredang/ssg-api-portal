@@ -50,6 +50,7 @@ async function initial(templateId, sourceRunId, dependencyRunId) {
   if (source && source.templateId !== templateId) throw new Error('Choose the same template as the historical request.');
   const context = history.find(r => r.testUen && r.application);
   const inputs = Object.fromEntries(t.fields.map(f => [f.name, f.name === 'uen' ? context?.testUen || '' : f.default ?? '']));
+  if (t.trainerTarget?.kind === 'workbook-sample') Object.assign(inputs, { uen: t.trainerTarget.uen, trainerId: t.trainerTarget.trainerId });
   let body = clone(t.body ?? (t.encoding === 'text' ? '' : {})); let dependency; let fixtureSource;
   if (t.dependsOn) {
     dependency = history.find(r => r.id === dependencyRunId && r.templateId === t.dependsOn && r.outcome === 'pass') || (!dependencyRunId && history.find(r => r.templateId === t.dependsOn && r.outcome === 'pass'));
@@ -104,9 +105,13 @@ async function load(data, user, persist = true) {
   const dependency = history.find(r => r.id === initialState.dependencyRunId && r.outcome === 'pass');
   const create = dependency && workflowCreate(history, dependency.workflowId || dependency.id);
   const actualPath = new URL(request.url).pathname.split('/').map(decodeURIComponent);
-  const context = { trainerId: create ? String(trainerIdOf(create)) : null, expectedTrainer: dependency?.request?.body?.trainer || create?.request?.body?.trainer, pageSize: Number(inputs.pageSize) || 100 };
+  const sampleTarget = t.trainerTarget;
+  const sampleUpdate = sampleTarget?.kind === 'workbook-sample' && operation === 'update' && actualPath[2] === sampleTarget.uen && actualPath[4] === sampleTarget.trainerId && body?.trainer?.idNumber === sampleTarget.idNumber;
+  const context = { trainerId: create ? String(trainerIdOf(create)) : sampleUpdate ? sampleTarget.trainerId : null, expectedTrainer: dependency?.request?.body?.trainer || create?.request?.body?.trainer, pageSize: Number(inputs.pageSize) || 100 };
   if (t.dependsOn && (!dependency || dependency.templateId !== t.dependsOn || !create)) blockers.push(`Requires a successful ${t.dependsOn} attempt and its workflow-created trainer ID.`);
-  if (['update', 'delete'].includes(operation) && (!create || actualPath[2] !== create.testUen || actualPath[4] !== String(trainerIdOf(create)))) blockers.push('This trainer ID and UEN must come from the selected successful Add in this workflow.');
+  if (sampleTarget && !sampleUpdate) blockers.push('Use the exact UEN, trainer ID and identity selected in this workbook sample template.');
+  if (['update', 'delete'].includes(operation) && !sampleUpdate && (!create || actualPath[2] !== create.testUen || actualPath[4] !== String(trainerIdOf(create)))) blockers.push('This trainer ID and UEN must come from the selected successful Add in this workflow.');
+  if (sampleUpdate) warnings.push('This Update targets the explicitly selected workbook sample trainer. Its existence under this UEN is unverified. The result is a standalone functional test, not completion of the Add/Retrieve/Update conformance sequence.');
   if (t.verification && create && actualPath[2] !== create.testUen) blockers.push('Verification must use the workflow’s assigned UEN.');
   if (t.verification && context.expectedTrainer?.name && inputs.keyword !== context.expectedTrainer.name) blockers.push('Verification search must use the workflow trainer’s exact name.');
   if (t.verification && Number(inputs.page || 0) !== 0) blockers.push('Start workflow verification at page zero.');
