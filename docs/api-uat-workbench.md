@@ -52,6 +52,19 @@ another host. Other providers/hosts and unfamiliar authentication schemes need
 an explicitly implemented adapter and host policy. They are not automatically
 enabled by uploading a template.
 
+## Explicit workbook sample updates
+
+An admin may save a separate functional Update template with a `trainerTarget`
+containing `kind: "workbook-sample"`, the selected `uen`, `trainerId` and
+`idNumber`, plus the workbook source reference. Keep these values in the private
+template store. The template must use encrypted JSON and UAT mTLS, with no Add
+dependency. The server accepts only that exact target and identity. It does not
+authorize Delete or change the normal workflow templates.
+
+Loading prepares a preview without calling SWDA. Confirming runs one Update and
+records the actual response, including a rejection if the sample is unavailable.
+This standalone result does not establish completion of the workbook sequence.
+
 ## Authentication and encryption
 
 Admins can configure the dedicated certificate/key/AES profile directly in

@@ -201,6 +201,42 @@ test('full workflow passes the created ID between individually confirmed tests a
   ctx.response(async () => ({ status: 200, body: { status: 200, data: { trainers: [] }, meta: { total: 0 } }, ms: 1 }));
   draft = (await ctx.call('/load', 'POST', { templateId: 'trainer-verify-absent', dependencyRunId: deleted.id })).body.draft; assert.equal((await confirm(ctx.call, draft)).body.run.outcome, 'pass'); assert.equal(ctx.count(), 6);
 });
+async function sampleTemplate(ctx) {
+  const original = await templates.get('trainer-update');
+  const template = { ...original, id: 'sample-trainer-update', name: 'Workbook sample update', classification: 'functional', dependsOn: undefined,
+    trainerTarget: { kind: 'workbook-sample', uen: 'SYNTHETICUEN', trainerId: 'synthetic-sample-id', idNumber: 'SYNTHETIC-SAMPLE' },
+    fields: [{ name: 'uen', label: 'Sample UEN', required: true, default: 'SYNTHETICUEN' }, { name: 'trainerId', label: 'Workbook sample trainer ID', required: true, default: 'synthetic-sample-id' }],
+    body: { trainer: { action: 'update', idNumber: 'SYNTHETIC-SAMPLE', name: 'Synthetic updated trainer' } } };
+  assert.equal((await ctx.call('/templates', 'POST', { template })).status, 200);
+  return template;
+}
+
+test('explicit workbook sample update previews without Add or network calls, then records the actual rejection once', async t => {
+  const ctx = await setup(t); const template = await sampleTemplate(ctx);
+  const loaded = await ctx.call('/load', 'POST', { templateId: template.id }); const draft = loaded.body.draft;
+  assert.equal(loaded.status, 200); assert.deepEqual(draft.blockers, []); assert.equal(ctx.count(), 0);
+  assert.match(draft.warnings.join(' '), /existence.*unverified/); assert.equal(draft.request.encrypted, true);
+  ctx.response(async request => { assert.equal(request.url, URL + '/synthetic-sample-id'); return { status: 404, body: { status: 404, error: { message: 'Synthetic trainer not found' } }, ms: 1 }; });
+  const result = (await confirm(ctx.call, draft)).body.run;
+  assert.equal(result.state, 'completed'); assert.equal(result.outcome, 'fail'); assert.equal(result.workflowId, null);
+  assert.equal(result.trainerId, template.trainerTarget.trainerId); assert.equal(result.templateSnapshot.trainerTarget.kind, 'workbook-sample');
+  assert.equal((await confirm(ctx.call, draft)).body.run.id, result.id); assert.equal(ctx.count(), 1);
+});
+
+test('sample update permits only its reviewed target and cannot authorize Delete or an ordinary workflow bypass', async t => {
+  const ctx = await setup(t); const template = await sampleTemplate(ctx);
+  for (const inputs of [{ uen: 'OTHERUEN' }, { trainerId: 'other-trainer' }]) {
+    const draft = (await ctx.call('/load', 'POST', { templateId: template.id, inputs })).body.draft;
+    assert.ok(draft.blockers.length); assert.equal((await confirm(ctx.call, draft)).status, 400);
+  }
+  const changed = (await ctx.call('/load', 'POST', { templateId: template.id, body: { trainer: { ...template.body.trainer, idNumber: 'OTHER-IDENTITY' } } })).body.draft;
+  assert.ok(changed.blockers.length);
+  assert.equal((await ctx.call('/load', 'POST', { templateId: template.id, body: { trainer: { action: 'delete' } } })).status, 400);
+  assert.equal((await ctx.call('/templates', 'POST', { template: { ...template, id: 'sample-delete', operation: 'delete' } })).status, 400);
+  const normal = (await ctx.call('/load', 'POST', { templateId: 'trainer-update', inputs: { uen: 'SYNTHETICUEN', trainerId: 'synthetic-sample-id' }, body: template.body })).body.draft;
+  assert.ok(normal.blockers.length); assert.equal(ctx.count(), 0);
+});
+
 test('verification fails for unrelated trainer data, incomplete pagination and wrong business status', async t => {
   const ctx = await setup(t); const created = await successfulCreate(ctx);
   ctx.response(async () => ({ status: 200, body: { status: 200, data: { trainers: [{ id: 'unrelated' }] } }, ms: 1 }));
